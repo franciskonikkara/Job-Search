@@ -26,12 +26,17 @@ CATEGORIES: dict[str, list[str]] = {
         "security researcher", "red team", "purple team",
         "security assessment",
     ],
+    # Plain "compliance analyst" / "audit" are left out on purpose: most such
+    # roles are finance, healthcare or legal compliance, not security.
     "GRC & Audit": [
-        "grc", "governance, risk", "governance risk", "compliance analyst",
-        "it auditor", "cyber risk", "security risk analyst",
+        "grc", "governance, risk", "governance risk", "it compliance",
+        "it auditor", "it audit", "cyber risk", "security risk analyst",
         "information security risk", "security compliance",
-        "third-party risk", "tprm", "policy and compliance",
-        "risk and compliance", "risk & compliance", "audit",
+        "third-party risk", "tprm", "it risk and compliance",
+        "cybersecurity compliance", "cyber security compliance",
+        "grc analyst", "grc engineer", "grc specialist", "it risk",
+        "information assurance", "isso", "cyber compliance",
+        "security governance", "fedramp", "technology risk",
     ],
     "IAM": [
         "iam analyst", "identity & access", "identity and access",
@@ -51,7 +56,8 @@ CATEGORIES: dict[str, list[str]] = {
     "Threat Intel, Forensics & DFIR": [
         "threat intelligence", "cti analyst", "digital forensics",
         "dfir", "forensic", "cybercrime", "threat hunter", "threat hunting",
-        "incident response",
+        "incident response", "incident responder", "csirt", "cyber triage",
+        "cyber defense",
     ],
     "Feeder & Bridge": [
         "security administrator", "security analyst", "noc",
@@ -95,6 +101,9 @@ NON_CYBER_MARKERS = [
     "mechanical", "electrical engineer", "civil engineer", "biomedical",
 ]
 
+# Never cyber, even with a strong phrase ("Counsel, National Security Compliance").
+NEVER_CYBER = ["counsel", "attorney", "lawyer", "paralegal", "legal"]
+
 # Strong cyber phrases: if present, the title is cyber regardless of any
 # non-cyber marker (e.g. "Security Software Engineer", "Product Security
 # Engineer", "Application Security Engineer" are genuinely cyber).
@@ -114,6 +123,8 @@ STRONG_CYBER = [
     "detection engineer", "security governance", "it auditor", "cyber risk",
     "security software engineer", "zero trust", "identity security",
     "access control", "security assessment", "security monitoring",
+    "grc engineer", "grc specialist", "information assurance",
+    "cyber compliance", "incident responder", "csirt", "cyber defense",
 ]
 
 # Seniority modifiers that mark an entry-level / early-career role.
@@ -174,6 +185,8 @@ def is_cyber(title: str) -> bool:
     it is excluded so SWE roles don't leak in.
     """
     t = _norm(title)
+    if _has_any(t, NEVER_CYBER):
+        return False
     has_strong = _has_any(t, STRONG_CYBER)
     if has_strong:
         return True
@@ -206,3 +219,71 @@ def seniority(title: str) -> str:
     if _has_any(t, SENIOR_MARKERS):
         return "senior"
     return "unspecified"
+
+
+# "II" / "Level 2" roles usually ask for ~2-4 years, which fits early career.
+_EARLY_OK = ["ii", "level 2", "level ii", "tier 2", "tier ii", "l2"]
+_EARLY_SENIOR = [m for m in SENIOR_MARKERS if m not in _EARLY_OK]
+
+
+def early_career_level(title: str) -> str | None:
+    """'entry', 'early', 'unspecified', or None if too senior for early career."""
+    t = _norm(title)
+    if _has_any(t, ENTRY_MODIFIERS) and not _has_any(t, _EARLY_SENIOR):
+        return "entry"
+    if _has_any(t, _EARLY_SENIOR):
+        return None
+    if _has_any(t, _EARLY_OK):
+        return "early"
+    return "unspecified"
+
+
+# --- Job description signals ------------------------------------------------
+
+_YEARS = re.compile(
+    r"(\d{1,2})\s*(?:\+|plus)?\s*(?:-|–|to)?\s*(?:\d{1,2})?\s*\+?\s*years?"
+    r"(?:\s+of)?(?:\s+(?:relevant|professional|related|hands-on|industry|"
+    r"progressive|direct|work))*\s+(?:experience|exp)",
+    re.IGNORECASE,
+)
+
+_NO_SPONSOR = re.compile(
+    r"(?:not|unable to|cannot|can't|won't|will not|does not|do not)\s+"
+    r"(?:be\s+able\s+to\s+)?(?:provide\s+|offer\s+)?(?:visa\s+|immigration\s+)?"
+    r"sponsor|without\s+(?:the\s+need\s+for\s+)?(?:visa\s+)?sponsorship|"
+    r"no\s+(?:visa\s+)?sponsorship|sponsorship\s+(?:is\s+)?not\s+(?:available|"
+    r"offered|provided)|must\s+be\s+(?:a\s+)?(?:u\.?s\.?\s+)?citizen|"
+    r"u\.?s\.?\s+citizenship\s+(?:is\s+)?required|green\s+card\s+holders?\s+only",
+    re.IGNORECASE,
+)
+
+_CLEARANCE = re.compile(
+    r"\b(?:ts/sci|top\s+secret|secret\s+clearance|active\s+(?:security\s+)?"
+    r"clearance|security\s+clearance\s+(?:is\s+)?required|polygraph|"
+    r"clearance\s+required|obtain\s+and\s+maintain\s+a\s+(?:security\s+)?"
+    r"clearance)\b",
+    re.IGNORECASE,
+)
+
+
+def min_years_required(description: str | None) -> int | None:
+    """The first 'N years of experience' figure in the JD, or None.
+
+    The first one is used because JDs usually state the core requirement
+    before tool-specific or "preferred" extras ("3+ years ... 1 year of Splunk").
+    """
+    if not description:
+        return None
+    for m in _YEARS.finditer(description):
+        n = int(m.group(1))
+        if 0 < n <= 20:
+            return n
+    return None
+
+
+def says_no_sponsorship(description: str | None) -> bool:
+    return bool(description and _NO_SPONSOR.search(description))
+
+
+def requires_clearance(description: str | None) -> bool:
+    return bool(description and _CLEARANCE.search(description))

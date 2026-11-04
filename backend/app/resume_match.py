@@ -305,15 +305,10 @@ def tailor(resume: str, jd: str) -> TailoredResume:
     # 4) Keep the original resume as the full detail section.
     original = f"FULL RESUME\n{resume}" if resume else ""
 
-    # 5) Gap block — explicitly separate, never woven into experience.
-    gap = ""
-    if gap_display:
-        gap = (
-            "CONSIDER ADDING (only if you genuinely have this experience)\n"
-            + ", ".join(gap_display)
-        )
-
-    parts = [p for p in [summary, competencies, relevant, original, gap] if p]
+    # Missing keywords are returned separately (gap_keywords) and are NOT put
+    # into the resume text: that would both fabricate skills if copied and
+    # inflate the after-score below.
+    parts = [p for p in [summary, competencies, relevant, original] if p]
     tailored = "\n\n".join(parts)
 
     # After-score: the tailored resume now contains the matched skills in the

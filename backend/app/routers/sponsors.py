@@ -32,7 +32,8 @@ def list_sponsors(
     )
     stmt = (
         select(models.Company)
-        .where(models.Company.h1b_filings_total > 0)
+        .where((models.Company.h1b_filings_total > 0)
+               | (models.Company.sponsorship_score > 0))
         .order_by(
             models.Company.sponsorship_score.desc(),
             total_appr.desc(),

@@ -6,8 +6,6 @@ so the list degrades gracefully. Users can extend it without code changes.
 """
 from __future__ import annotations
 
-import re
-
 import requests
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -88,32 +86,6 @@ def default_companies() -> list[tuple[str, str, str]]:
 
 # --- Sponsor -> ATS slug resolution ---------------------------------------
 
-def _slugify(name: str) -> list[str]:
-    """Generate candidate ATS slugs from a company display name."""
-    base = name.lower()
-    base = re.sub(r"\b(inc|llc|ltd|corp|corporation|co|company|the|group|"
-                  r"holdings|usa|technologies|technology|systems|services|"
-                  r"solutions|software|labs|global)\b", " ", base)
-    base = re.sub(r"[^a-z0-9 ]", " ", base).strip()
-    tokens = base.split()
-    if not tokens:
-        return []
-    cands = []
-    cands.append("".join(tokens))          # "acmesecurity"
-    cands.append(tokens[0])                 # "acme"
-    if len(tokens) >= 2:
-        cands.append("".join(tokens[:2]))   # "acmesecurity"
-        cands.append("-".join(tokens[:2]))  # "acme-security"
-    # De-dup, keep order, drop very short.
-    seen = set()
-    out = []
-    for c in cands:
-        if len(c) >= 3 and c not in seen:
-            seen.add(c)
-            out.append(c)
-    return out
-
-
 def _probe(platform: str, slug: str) -> bool:
     """Return True if this ATS board exists (has a jobs endpoint)."""
     try:
@@ -141,9 +113,8 @@ def resolve_sponsor_companies(
 ) -> list[tuple[str, str, str]]:
     """Find ATS boards for the top H-1B sponsor companies.
 
-    Takes the highest-scoring sponsors, generates candidate slugs, and probes
-    Greenhouse/Lever/Ashby. Returns verified (name, platform, slug) tuples.
-    Capped to avoid long fetches / rate pressure.
+    Takes the highest-scoring sponsors and returns verified (name, platform,
+    slug) tuples. Capped to avoid long fetches / rate pressure.
     """
     sponsors = db.execute(
         select(models.Company)
@@ -153,21 +124,7 @@ def resolve_sponsor_companies(
         .limit(top_n)
     ).scalars().all()
 
-    resolved: list[tuple[str, str, str]] = []
-    seen: set[tuple[str, str]] = set()
-    for comp in sponsors:
-        if len(resolved) >= max_resolved:
-            break
-        for slug in _slugify(comp.name):
-            hit = None
-            for platform in ("greenhouse", "lever", "ashby"):
-                if (platform, slug) in seen:
-                    continue
-                if _probe(platform, slug):
-                    hit = (comp.name, platform, slug)
-                    seen.add((platform, slug))
-                    break
-            if hit:
-                resolved.append(hit)
-                break
-    return resolved
+    # The cached, name-verified resolver. (Probing first-word slugs like
+    # "general" or "applied" used to match other companies' boards.)
+    from .job_sources import resolve_boards
+    return resolve_boards(db, [c.name for c in sponsors])[:max_resolved]

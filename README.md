@@ -206,12 +206,11 @@ review and apply to yourself.
 
 ## Phase 4 — Live job feed, resume/ATS, outreach, de-duplication (built)
 
-**Jobs tab — real H-1B postings (Jobright feed).** Pulls currently-open,
-H-1B-sponsored tech jobs from Jobright.ai's openly published
-`Daily-H1B-Jobs-In-Tech` GitHub feed (compliant and free — Jobright itself has
-no public API and blocks scraping, so we use their public feed). Fetches ~1,400
-jobs daily, filters to cybersecurity roles, links each to its sponsor company,
-dedupes, and lets you open + mark applied into the tracker.
+**Jobs tab — live postings from company career boards.** Pulls currently-open
+cybersecurity roles from companies' public Greenhouse / Lever / Ashby APIs,
+links each to its sponsor company, dedupes, and lets you open + mark applied
+into the tracker. (An earlier Jobright GitHub-feed source is still in
+`jobright_*.py` but is no longer used.)
 
 **Resume tab — tailoring & ATS match (rule-based, no API).** Paste your master
 resume and a job description; it scores the match (overall / skills / keyword
@@ -239,11 +238,69 @@ cd backend
 
 On the provided data this merged 1,046 groups (~1,059 duplicate records).
 
+## Phase 5 — Daily curated list, LinkedIn network, Claude tailoring, autofill
+
+The **Today** tab is now the home screen: a curated list of up to 50 jobs a
+day, each with a tailored resume, referral messages and an autofill button.
+
+How a day works:
+
+1. **Gather** (`python -m app.cli gather`, or *Find new jobs*). Jobs come from
+   - company career boards (Greenhouse / Lever / Ashby public APIs) for the
+     curated cyber-employer list, **every company where you have a LinkedIn
+     connection**, and the top H-1B sponsors. Which board a company uses is
+     probed once and cached for 30 days;
+   - Indeed and Google Jobs via [JobSpy](https://github.com/speedyapply/JobSpy),
+     kept only when the employer is an H-1B sponsor or in your network. This
+     covers Workday / custom-site employers, and the employer's own apply link
+     is used when available. LinkedIn job search is not scraped.
+2. **Curate** (`python -m app.cli curate`, or *Rebuild list*). Filters to your
+   role families (GRC, SOC, IR/DFIR, Security/Cloud Eng, Pentest/AppSec) and
+   early-career level, drops JDs asking for more than `max_years_experience`,
+   that say no sponsorship / citizens only, or that need a clearance. Scores
+   the rest: role fit 20 · seniority 15 · H-1B history 30 · LinkedIn network 15
+   · resume match 15 · freshness 5, with at most 3 jobs per company.
+3. **Tailor with Claude Code** (*Tailor with Claude*, or the scheduled task).
+   The `daily-jobs` skill (`.claude/skills/daily-jobs/SKILL.md`) writes, for
+   every pick, a tailored resume (reordered and reworded from your master
+   resume only, never invented), a short cover letter and referral messages.
+   Uses your Claude subscription, not API billing.
+4. **Import** (`python -m app.cli ingest`, or *Import results*). Renders each
+   resume to an ATS-friendly `.docx` and scores it against the JD.
+5. **Apply**. *Autofill* opens the real application form in Edge, fills your
+   details, work-authorization and EEO answers, attaches the tailored resume,
+   and outlines any required field it couldn't fill. **You review and press
+   Submit.** It never submits for you and never solves CAPTCHAs. Then click
+   *Applied* to move it into your tracker.
+
+### One-time setup
+
+1. **Profile tab**: check your details, form answers, role families and master
+   resume. Saved to `backend/data/profile.json` (git-ignored).
+2. **Network tab**: on LinkedIn go to *Settings & Privacy → Data privacy → Get a
+   copy of your data → Connections*, then upload the `Connections.csv` you get.
+   The app never logs into LinkedIn.
+3. **Claude Code** must be installed and logged in on the machine.
+4. **Daily schedule** (optional): runs gather → Claude → import every morning.
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File scripts\register_daily_task.ps1 -Time 06:30
+   ```
+   Logs: `backend/data/logs/daily-YYYY-MM-DD.log`. Run once by hand with
+   `scripts\run_daily.ps1`.
+
+### Running on a Windows VM for yourself
+
+Start the app bound to localhost only (the default above) and reach it through
+RDP on the VM, or bind to the VM's private address (`--host 0.0.0.0`) only if
+the VM's firewall restricts port 8000 to your own IP. There is no login, so
+never expose it to the internet. Autofill opens the browser on the machine
+the app runs on, i.e. inside the VM.
+
 ## Roadmap (ideas)
 
-- Optional LLM upgrade for resume/outreach quality (behind an API key).
-- Contacts UI tab.
-- Scheduled daily job refresh.
+- Workday board support (many large sponsors use it).
+- Better UI (proper build, pipeline board, charts).
 
-All phases follow the human-approval principle: no auto-applying, no automated
-LinkedIn activity, no scraping of private/paywalled data.
+All phases follow the human-approval principle: you press Submit on every
+application and send every message yourself; no automated LinkedIn activity,
+no scraping of private/paywalled data.

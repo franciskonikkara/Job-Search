@@ -20,7 +20,7 @@ async function api(path, options = {}) {
 const STATUSES = [
   "Saved", "Ready to Apply", "Applied", "Under Review", "Recruiter Contacted",
   "Interview", "Technical Interview", "Final Interview", "Offer",
-  "Rejected", "Withdrawn", "No Response",
+  "Rejected", "Withdrawn", "No Response", "Closed",
 ];
 const SPONSORSHIP = [
   "Confirmed Yes", "Confirmed No", "Requested", "Unknown",
@@ -844,61 +844,24 @@ function Jobs({ reload, showToast }) {
 }
 
 // --- Resume / ATS match tab -------------------------------------------------
-// Francis's base resume, used as the default master resume. Editable in the
-// UI and overridable via localStorage ("masterResume").
-const DEFAULT_RESUME = `FRANCIS ANTHONY KONIKKARA
-College Park, MD 20740 | +1 240-960-3581 | francisanthony0328@gmail.com
-linkedin.com/in/francis-anthony-konikkara-5721021bb | github.com/franciskonikkara
-Open to Relocation Within the USA
-
-SUMMARY
-Cybersecurity graduate student with hands-on Security Operations Center (SOC) monitoring, incident response, and penetration testing experience across enterprise and cloud environments. CEH certified with practical experience triaging real-time security alerts, correlating logs across SIEM and EDR platforms (CrowdStrike, Microsoft Defender, Microsoft Sentinel, Splunk, ELK), and investigating network, cloud, and host-based security events. Solid understanding of TCP/IP, Windows systems administration (Active Directory), Linux, and the MITRE ATT&CK framework. CTF competitor and strong collaborator seeking to bring front-line triage and forensic analysis skills to a Cyber Triage and Forensics team.
-
-TECHNICAL SKILLS
-SOC Monitoring & Triage, Incident Response, Security Event & Log Correlation, Threat Detection & Investigation, Network Security, Host-Based Security, Cloud Security (AWS, Azure, GCP), Endpoint Detection & Response (CrowdStrike, Microsoft Defender, Microsoft Sentinel), SIEM (Splunk, ELK), Intrusion Detection Systems, TCP/IP, Windows Systems Administration & Active Directory, Linux Hardening, Penetration Testing, Vulnerability Assessment, MITRE ATT&CK, OWASP Top 10, Nessus, Metasploit, Burp Suite, Wireshark, Nmap, OSINT, Digital Forensics, Malware Analysis, Docker, Kubernetes, Terraform, CI/CD Security, Zero Trust, Python, Go, JavaScript, TypeScript, Bash, PowerShell, SQL, Git, GitHub
-
-EXPERIENCE
-Cybersecurity Intern | Nidec Motor Corporation | Jun 2026 - Aug 2026
-- Performed front-line, real-time monitoring and triage of security alerts as part of the Security Operations Center (SOC) team, correlating logs across multiple security devices to determine true-positive security incidents
-- Investigated network, cloud, and host-based security events using CrowdStrike and Microsoft security tools (Defender, Sentinel) for endpoint detection, threat hunting, and incident investigation
-- Conducted cloud security assessments and penetration testing to identify vulnerabilities and misconfigurations across enterprise cloud environments
-- Documented investigation findings and followed defined procedures for escalating and mitigating confirmed security incidents
-
-Analyst | Deloitte Touche Tohmatsu LLP | Oct 2023 - Jul 2025
-- Supported security-adjacent analytics and machine learning workflows using Python and JavaScript, including secure data handling and model evaluation pipelines
-- Worked across cloud platforms (AWS, Azure) supporting enterprise-scale analytics environments while coordinating deliverables across cross-functional teams and maintaining compliance requirements
-
-Full Stack Development Intern | Zedex Info Pvt. Ltd | Jul 2022 - Apr 2023
-- Designed and deployed a secure web-based ERP system using React, Node.js, and GraphQL, implementing authentication, authorization, and API security controls. Integrated third-party APIs while enforcing validation, secure logging, and error-handling.
-
-Information Security Analyst Intern | CybersmithSecure Pvt Ltd | Apr 2021 - Aug 2021
-- Conducted vulnerability assessments and penetration testing using Nessus, Burp Suite, and Metasploit, identifying web, network, and configuration vulnerabilities
-- Authored detailed technical reports and collaborated with senior analysts on threat categorization and remediation planning
-
-EDUCATION
-University of Maryland - College Park, MD | Master of Engineering in Cybersecurity
-University of Mumbai - Mumbai, India | Bachelor of Engineering in Computer Engineering
-
-KEY SECURITY PROJECTS
-SIEM & Detection Engineering Lab: Built a SIEM platform using the ELK stack to ingest, normalize, and analyze security logs. Developed detection rules mapped to MITRE ATT&CK techniques and validated alerts to support SOC triage and incident response workflows.
-Malware Analysis Lab: Performed static and dynamic analysis of Windows and Linux malware samples; extracted IOCs and documented findings using reverse engineering and sandboxing techniques.
-Secure CI/CD Pipeline (DevSecOps): Designed a compliance-ready CI/CD pipeline with embedded SAST, secrets scanning, and container vulnerability scanning, aligned with SOC 2 and ISO/IEC 27001 controls.
-
-CERTIFICATIONS & ACTIVITIES
-Certifications: Certified Ethical Hacker (CEH), Practical Ethical Hacking (TCM Security), Cisco Packet Tracer, AI for Everyone
-CTF Competitions: UMBC Nightwing CTF (3rd Place), Fword CTF, Cyber Apocalypse CTF.
-Leadership: President, Agnel Cyber Cell - led cybersecurity workshops and training; content reached 22K+ viewers`;
-
 function ResumeMatch({ showToast }) {
-  const [resume, setResume] = useState(() => localStorage.getItem("masterResume") || DEFAULT_RESUME);
+  const [resume, setResume] = useState("");
   const [jd, setJd] = useState("");
   const [result, setResult] = useState(null);
   const [tailored, setTailored] = useState(null);
   const [busy, setBusy] = useState(false);
 
-  function saveResume() {
-    localStorage.setItem("masterResume", resume);
-    showToast("Master resume saved in this browser");
+  useEffect(() => {
+    api("/api/profile").then((r) => setResume(r.profile.resume_text || "")).catch(() => {});
+  }, []);
+
+  async function saveResume() {
+    try {
+      await api("/api/profile", { method: "PUT", body: JSON.stringify({ resume_text: resume }) });
+      showToast("Master resume saved to your profile");
+    } catch (e) {
+      showToast("Error: " + e.message);
+    }
   }
 
   async function run() {
@@ -957,7 +920,7 @@ function ResumeMatch({ showToast }) {
             onChange={(e) => setResume(e.target.value)}
             placeholder="Paste your full resume text once..." />
           <button className="btn ghost" style={{ marginTop: 6 }} onClick={saveResume}>
-            Save resume in browser
+            Save as master resume
           </button>
         </div>
         <div>
@@ -1140,9 +1103,430 @@ function Outreach({ showToast }) {
   );
 }
 
+// --- Today tab (curated daily list) -----------------------------------------
+function copyText(text, showToast) {
+  navigator.clipboard.writeText(text).then(
+    () => showToast("Copied"),
+    () => showToast("Copy failed — select and copy manually")
+  );
+}
+
+function pickBadge(status) {
+  return { new: "saved", tailored: "applied", applied: "interview", skipped: "rejected" }[status] || "saved";
+}
+
+function PickDetail({ pick, onClose, showToast, onAutofill }) {
+  const [view, setView] = useState(pick.tailored_resume ? "resume" : "referrals");
+  const views = [
+    ["resume", "Tailored resume"], ["referrals", "Referrals & outreach"],
+    ["cover", "Cover letter"], ["jd", "Job description"], ["score", "Why this job"],
+  ];
+  return (
+    <div className="modal-overlay" onClick={onClose}>
+      <div className="modal wide" onClick={(e) => e.stopPropagation()}>
+        <h3 style={{ marginBottom: 4 }}>{pick.job.title}</h3>
+        <div className="muted" style={{ marginBottom: 14 }}>
+          {pick.company.name} · {pick.job.location || "Location not listed"}
+        </div>
+        <div className="tabs">
+          {views.map(([k, label]) => (
+            <button key={k} className={"tab " + (view === k ? "active" : "")}
+              onClick={() => setView(k)}>{label}</button>
+          ))}
+        </div>
+
+        {view === "resume" && (pick.tailored_resume ? (
+          <div>
+            <div className="toolbar">
+              <span>ATS match: <strong>{pick.ats_before ?? "—"}%</strong> → <strong className="green-text">{pick.ats_after ?? "—"}%</strong></span>
+              <div style={{ flex: 1 }} />
+              {pick.has_resume && <a className="btn secondary" href={`/api/daily/${pick.id}/resume`}>Download .docx</a>}
+              <button className="btn ghost" onClick={() => copyText(pick.tailored_resume, showToast)}>Copy text</button>
+            </div>
+            <pre className="doc">{pick.tailored_resume}</pre>
+          </div>
+        ) : (
+          <div className="empty">Not tailored yet. Click "Tailor with Claude" on the Today tab.</div>
+        ))}
+
+        {view === "referrals" && (
+          <div>
+            {pick.referrals.map((r, i) => (
+              <div key={i} className="ref-card">
+                <div className="toolbar" style={{ marginBottom: 6 }}>
+                  <strong>{r.name || "Someone on the team"}</strong>
+                  <span className="badge saved">{r.kind}</span>
+                  <span className="muted" style={{ fontSize: 13 }}>{r.title || ""}</span>
+                  <div style={{ flex: 1 }} />
+                  {r.linkedin_url && <a className="btn ghost" href={r.linkedin_url} target="_blank" rel="noreferrer">Open profile</a>}
+                  <button className="btn secondary" onClick={() => copyText(r.message, showToast)}>Copy message</button>
+                </div>
+                <pre className="doc small">{r.message}</pre>
+              </div>
+            ))}
+            <h4>Find more people at {pick.company.name}</h4>
+            <div className="pill-note">These open a Google search of public LinkedIn profiles. Send messages yourself from LinkedIn.</div>
+            {pick.search_links.map((q, i) => (
+              <div key={i} style={{ marginBottom: 6 }}>
+                <a className="btn ghost" href={q.url} target="_blank" rel="noreferrer">{q.label}</a>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {view === "cover" && (pick.cover_letter ? (
+          <div>
+            <div className="toolbar"><button className="btn secondary" onClick={() => copyText(pick.cover_letter, showToast)}>Copy</button></div>
+            <pre className="doc">{pick.cover_letter}</pre>
+          </div>
+        ) : <div className="empty">No cover letter yet. Claude writes one when it tailors this job.</div>)}
+
+        {view === "jd" && <pre className="doc">{pick.job.description || "No description stored for this posting. Open the posting to read it."}</pre>}
+
+        {view === "score" && (
+          <div>
+            <p className="muted">{pick.reasons}</p>
+            <table>
+              <tbody>
+                {[["role", "Role fit", 20], ["seniority", "Seniority fit", 15], ["sponsor", "H-1B sponsorship history", 30],
+                  ["network", "LinkedIn network", 15], ["resume", "Resume keyword match", 15], ["fresh", "Freshness", 5]]
+                  .map(([k, label, max]) => (
+                    <tr key={k}><td>{label}</td><td className="right">{pick.breakdown[k] ?? 0} / {max}</td></tr>
+                  ))}
+                <tr><td><strong>Total</strong></td><td className="right"><strong>{pick.score}</strong></td></tr>
+              </tbody>
+            </table>
+          </div>
+        )}
+
+        <div className="modal-actions">
+          {pick.job.url && <a className="btn ghost" href={pick.job.url} target="_blank" rel="noreferrer">Open posting</a>}
+          <button className="btn secondary" onClick={() => onAutofill(pick)}>Autofill application</button>
+          <button className="btn" onClick={onClose}>Close</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function Today({ reload, showToast }) {
+  const [data, setData] = useState({ date: null, days: [], picks: [] });
+  const [day, setDay] = useState("");
+  const [filter, setFilter] = useState("open");
+  const [detail, setDetail] = useState(null);
+  const [run, setRun] = useState(null);
+
+  const load = useCallback(async () => {
+    try {
+      const d = await api("/api/daily" + (day ? `?date=${day}` : ""));
+      setData(d);
+      setDetail((cur) => cur && d.picks.find((p) => p.id === cur.id) || cur);
+    } catch (e) { showToast("Error: " + e.message); }
+  }, [day]);
+  useEffect(() => { load(); }, [load]);
+
+  function pollRun(id) {
+    const tick = async () => {
+      try {
+        const r = await api(`/api/jobs/fetch/${id}`);
+        setRun(r);
+        if (r.status === "done" || r.status === "error") {
+          showToast(r.status === "done" ? r.message : "Error: " + r.message);
+          load();
+          return;
+        }
+      } catch (e) { /* keep polling */ }
+      setTimeout(tick, 2500);
+    };
+    tick();
+  }
+
+  async function gather() {
+    const r = await api("/api/daily/gather", { method: "POST", body: JSON.stringify({ use_jobspy: true }) });
+    showToast("Searching job boards — this takes a few minutes");
+    pollRun(r.run_id);
+  }
+  async function recurate() {
+    const r = await api("/api/daily/curate", { method: "POST", body: JSON.stringify({ rebuild: true }) });
+    showToast(`Today's list rebuilt: ${r.count} jobs`);
+    load();
+  }
+  async function tailor() {
+    if (!confirm("Start Claude Code to tailor resumes and write outreach for today's untailored jobs? It runs in the background and can take 20-40 minutes.")) return;
+    await api("/api/daily/tailor", { method: "POST" });
+    showToast("Claude is tailoring in the background. Click 'Import results' when it's done.");
+  }
+  async function ingest() {
+    const r = await api("/api/daily/ingest", { method: "POST" });
+    showToast(`Imported ${r.updated} tailored jobs` + (r.missing ? `, ${r.missing} still pending` : "") + (r.errors.length ? `, ${r.errors.length} errors` : ""));
+    load();
+  }
+  async function setStatus(p, status) {
+    await api(`/api/daily/${p.id}/status`, { method: "POST", body: JSON.stringify({ status }) });
+    if (status === "applied") { showToast("Marked applied and added to your tracker"); reload(); }
+    load();
+  }
+  async function autofill(p) {
+    try {
+      await api(`/api/daily/${p.id}/autofill`, { method: "POST" });
+      showToast("Opening the application in Edge — review it, then press Submit yourself");
+    } catch (e) { showToast("Error: " + e.message); }
+  }
+
+  const picks = data.picks.filter((p) =>
+    filter === "all" ? true : filter === "open" ? (p.status === "new" || p.status === "tailored") : p.status === filter);
+  const count = (s) => data.picks.filter((p) => p.status === s).length;
+  const tailored = data.picks.filter((p) => p.ats_after != null);
+  const avgAfter = tailored.length ? Math.round(tailored.reduce((a, p) => a + p.ats_after, 0) / tailored.length) : null;
+
+  return (
+    <div>
+      <div className="cards">
+        <div className="card"><div className="label">Today's jobs</div><div className="value accent">{data.picks.length}</div></div>
+        <div className="card"><div className="label">Tailored</div><div className="value">{tailored.length}</div></div>
+        <div className="card"><div className="label">Applied</div><div className="value green">{count("applied")}</div></div>
+        <div className="card"><div className="label">Avg ATS (tailored)</div><div className="value amber">{avgAfter != null ? avgAfter + "%" : "—"}</div></div>
+      </div>
+      <div className="section">
+        <div className="toolbar">
+          <h2 style={{ margin: 0 }}>Curated jobs</h2>
+          <select value={day} onChange={(e) => setDay(e.target.value)}>
+            <option value="">Today</option>
+            {data.days.map((d) => <option key={d} value={d}>{d}</option>)}
+          </select>
+          <select value={filter} onChange={(e) => setFilter(e.target.value)}>
+            <option value="open">To do</option>
+            <option value="all">All</option>
+            <option value="applied">Applied</option>
+            <option value="skipped">Skipped</option>
+          </select>
+          <div style={{ flex: 1 }} />
+          <button className="btn ghost" onClick={gather} disabled={run && run.status === "running"}>Find new jobs</button>
+          <button className="btn ghost" onClick={recurate}>Rebuild list</button>
+          <button className="btn secondary" onClick={tailor}>Tailor with Claude</button>
+          <button className="btn ghost" onClick={ingest}>Import results</button>
+        </div>
+        {run && run.status !== "done" && run.status !== "error" && (
+          <div className="pill-note">Searching: {run.companies_queried} company boards checked, {run.cyber_matched} cyber roles seen, {run.inserted} new.</div>
+        )}
+        <table>
+          <thead>
+            <tr>
+              <th>#</th><th className="right">Score</th><th>Job</th><th>Why</th>
+              <th className="right">ATS</th><th>Status</th><th className="right">Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            {picks.map((p) => (
+              <tr key={p.id}>
+                <td className="muted">{p.rank}</td>
+                <td className="right"><span className={"value " + scoreClass(p.score)} style={{ fontWeight: 700 }}>{p.score}</span></td>
+                <td>
+                  <a href="#" onClick={(e) => { e.preventDefault(); setDetail(p); }}><strong>{p.job.title}</strong></a>
+                  <div className="muted" style={{ fontSize: 13 }}>{p.company.name} · {p.job.location || "—"}</div>
+                </td>
+                <td className="muted" style={{ fontSize: 12, maxWidth: 260 }}>{p.reasons}</td>
+                <td className="right muted">{p.ats_after != null ? `${p.ats_before ?? "—"}→${p.ats_after}` : (p.ats_before ?? "—")}</td>
+                <td><span className={"badge " + pickBadge(p.status)}>{p.status}</span></td>
+                <td className="right" style={{ whiteSpace: "nowrap" }}>
+                  <button className="btn ghost" onClick={() => setDetail(p)}>Details</button>{" "}
+                  <button className="btn secondary" onClick={() => autofill(p)} title="Opens the form pre-filled; you press Submit">Autofill</button>{" "}
+                  {p.status !== "applied" && <button className="btn" onClick={() => setStatus(p, "applied")}>Applied</button>}{" "}
+                  {p.status !== "skipped" && p.status !== "applied" && <button className="btn danger" onClick={() => setStatus(p, "skipped")}>Skip</button>}
+                </td>
+              </tr>
+            ))}
+            {picks.length === 0 && (
+              <tr><td colSpan="7" className="empty">
+                {data.picks.length ? "Nothing in this view." : "No list for this day yet. Click \"Find new jobs\", or \"Rebuild list\" to curate from jobs already found."}
+              </td></tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+      {detail && <PickDetail pick={detail} onClose={() => setDetail(null)} showToast={showToast} onAutofill={autofill} />}
+    </div>
+  );
+}
+
+// --- Network tab (LinkedIn connections) -------------------------------------
+function Network({ showToast }) {
+  const [data, setData] = useState({ total_connections: 0, companies: [] });
+  const [busy, setBusy] = useState(false);
+  const [search, setSearch] = useState("");
+  const [open, setOpen] = useState(null);
+
+  const load = useCallback(async () => {
+    try { setData(await api("/api/network/companies")); } catch (e) { showToast("Error: " + e.message); }
+  }, []);
+  useEffect(() => { load(); }, [load]);
+
+  async function onImport(e) {
+    const file = e.target.files[0];
+    if (!file) return;
+    setBusy(true);
+    try {
+      const fd = new FormData();
+      fd.append("file", file);
+      const res = await fetch("/api/network/import-linkedin", { method: "POST", body: fd });
+      if (!res.ok) throw new Error((await res.json()).detail);
+      const r = await res.json();
+      showToast(`Imported ${r.rows} connections (${r.created} new) across ${r.companies} companies`);
+      load();
+    } catch (err) {
+      showToast("Import failed: " + err.message);
+    } finally {
+      setBusy(false);
+      e.target.value = "";
+    }
+  }
+
+  const rows = data.companies.filter((c) => !search || c.company.toLowerCase().includes(search.toLowerCase()));
+  return (
+    <div className="section">
+      <h2>LinkedIn network ({data.total_connections} connections)</h2>
+      <div className="pill-note">
+        Export your connections from LinkedIn: <strong>Me → Settings & Privacy → Data privacy → Get a copy of your data →
+        "Connections" → Request archive</strong>. LinkedIn emails a link within about 10 minutes. Upload the
+        <code> Connections.csv</code> from it here. Every company on this list is added to the daily job search, and
+        the people become referral contacts. The app never logs into or scrapes LinkedIn.
+      </div>
+      <div className="toolbar">
+        <label className="btn" style={{ cursor: "pointer", marginBottom: 0 }}>
+          {busy ? "Importing..." : "Import Connections.csv"}
+          <input type="file" accept=".csv" style={{ display: "none" }} onChange={onImport} disabled={busy} />
+        </label>
+        <div style={{ flex: 1 }} />
+        <input type="text" placeholder="Search company..." value={search} onChange={(e) => setSearch(e.target.value)} />
+      </div>
+      <table>
+        <thead>
+          <tr><th>Company</th><th className="right">Connections</th><th className="right">Security people</th>
+            <th className="right">Recruiters</th><th className="right">H-1B score</th><th>Job board</th></tr>
+        </thead>
+        <tbody>
+          {rows.map((c) => (
+            <React.Fragment key={c.company}>
+              <tr onClick={() => setOpen(open === c.company ? null : c.company)} style={{ cursor: "pointer" }}>
+                <td>{c.company}</td>
+                <td className="right">{c.connections}</td>
+                <td className="right">{c.security_people || "—"}</td>
+                <td className="right">{c.recruiters || "—"}</td>
+                <td className="right"><span className={"value " + scoreClass(c.sponsorship_score)}>{c.sponsorship_score || "—"}</span></td>
+                <td className="muted">{c.job_board}</td>
+              </tr>
+              {open === c.company && c.contacts.map((p, i) => (
+                <tr key={i} className="sub-row">
+                  <td style={{ paddingLeft: 28 }}>{p.linkedin_url ? <a href={p.linkedin_url} target="_blank" rel="noreferrer">{p.name}</a> : p.name}</td>
+                  <td colSpan="3" className="muted">{p.title}</td>
+                  <td colSpan="2"><span className="badge saved">{p.kind}</span></td>
+                </tr>
+              ))}
+            </React.Fragment>
+          ))}
+          {rows.length === 0 && <tr><td colSpan="6" className="empty">No connections imported yet.</td></tr>}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+// --- Profile tab -------------------------------------------------------------
+function Profile({ showToast }) {
+  const [p, setP] = useState(null);
+  const [families, setFamilies] = useState({});
+  useEffect(() => {
+    api("/api/profile").then((r) => { setP(r.profile); setFamilies(r.role_families); })
+      .catch((e) => showToast("Error: " + e.message));
+  }, []);
+  if (!p) return null;
+
+  const set = (k, v) => setP({ ...p, [k]: v });
+  const setAnswer = (k, v) => setP({ ...p, answers: { ...p.answers, [k]: v } });
+  const toggleRole = (k) => set("target_roles",
+    p.target_roles.includes(k) ? p.target_roles.filter((x) => x !== k) : [...p.target_roles, k]);
+
+  async function save() {
+    try {
+      const r = await api("/api/profile", { method: "PUT", body: JSON.stringify(p) });
+      setP(r.profile);
+      showToast("Profile saved");
+    } catch (e) { showToast("Error: " + e.message); }
+  }
+
+  const text = (k, label, full) => (
+    <div className={full ? "full" : ""} key={k}>
+      <label>{label}</label>
+      <input type="text" style={{ width: "100%" }} value={p[k] ?? ""} onChange={(e) => set(k, e.target.value)} />
+    </div>
+  );
+
+  return (
+    <div>
+      <div className="section">
+        <h2>What to search for</h2>
+        <label>Role families</label>
+        <div className="toolbar">
+          {Object.entries(families).map(([k, label]) => (
+            <button key={k} className={"tab " + (p.target_roles.includes(k) ? "active" : "")} onClick={() => toggleRole(k)}>{label}</button>
+          ))}
+        </div>
+        <div className="form-grid">
+          <div><label>Max years of experience a JD may ask for</label>
+            <input type="number" min="0" max="15" value={p.max_years_experience} onChange={(e) => set("max_years_experience", Number(e.target.value))} /></div>
+          <div><label>Jobs per day</label>
+            <input type="number" min="5" max="150" value={p.daily_count} onChange={(e) => set("daily_count", Number(e.target.value))} /></div>
+          <div><label>Max jobs per company per day</label>
+            <input type="number" min="1" max="10" value={p.max_per_company} onChange={(e) => set("max_per_company", Number(e.target.value))} /></div>
+          <div><label>Consider jobs found in the last N days</label>
+            <input type="number" min="1" max="60" value={p.candidate_days} onChange={(e) => set("candidate_days", Number(e.target.value))} /></div>
+          {[["us_only", "US locations only"], ["remote_ok", "Include remote jobs"],
+            ["exclude_no_sponsorship", "Skip jobs that say no visa sponsorship / citizens only"],
+            ["exclude_clearance", "Skip jobs that need a security clearance"]].map(([k, label]) => (
+            <label key={k} style={{ display: "flex", gap: 8, alignItems: "center" }}>
+              <input type="checkbox" checked={!!p[k]} onChange={(e) => set(k, e.target.checked)} /> {label}
+            </label>
+          ))}
+          <div className="full"><label>Companies to never show (comma-separated)</label>
+            <input type="text" style={{ width: "100%" }} value={(p.exclude_companies || []).join(", ")}
+              onChange={(e) => set("exclude_companies", e.target.value.split(",").map((s) => s.trim()).filter(Boolean))} /></div>
+        </div>
+      </div>
+
+      <div className="section">
+        <h2>Your details (used for autofill and messages)</h2>
+        <div className="form-grid">
+          {text("first_name", "First name")}{text("last_name", "Last name")}
+          {text("email", "Email")}{text("phone", "Phone")}
+          {text("location", "Location (City, ST)")}{text("linkedin_url", "LinkedIn URL")}
+          {text("github_url", "GitHub URL")}{text("website", "Website / portfolio")}
+          {text("current_company", "Current / most recent company")}{text("current_title", "Current / most recent title")}
+          {text("school", "School")}{text("degree", "Degree")}
+          {text("background", "One-line background for outreach messages", true)}
+          {text("authorized_to_work_us", "Authorized to work in the US? (form answer)")}
+          {text("requires_sponsorship", "Will you require visa sponsorship? (form answer)")}
+          {[["how_did_you_hear", "How did you hear about us?"], ["willing_to_relocate", "Willing to relocate?"],
+            ["salary_expectation", "Salary expectation (blank = leave for you)"], ["earliest_start", "Earliest start date"]].map(([k, label]) => (
+            <div key={k}><label>{label}</label>
+              <input type="text" style={{ width: "100%" }} value={p.answers[k] ?? ""} onChange={(e) => setAnswer(k, e.target.value)} /></div>
+          ))}
+        </div>
+      </div>
+
+      <div className="section">
+        <h2>Master resume</h2>
+        <div className="pill-note">The only source of facts for tailoring. Claude may reorder and reword it for each job, but it never adds anything that isn't here.</div>
+        <textarea rows="22" style={{ width: "100%", fontFamily: "monospace", fontSize: 12 }}
+          value={p.resume_text} onChange={(e) => set("resume_text", e.target.value)} />
+      </div>
+      <div className="toolbar"><button className="btn" onClick={save}>Save profile</button></div>
+    </div>
+  );
+}
+
 // --- App shell --------------------------------------------------------------
 function App() {
-  const [tab, setTab] = useState("dashboard");
+  const [tab, setTab] = useState("today");
   const [stats, setStats] = useState(null);
   const [toast, showToast] = useToast();
 
@@ -1159,11 +1543,10 @@ function App() {
           <span className="dot">◆</span>
           <h1>H-1B Cyber Job Copilot</h1>
         </div>
-        <span className="muted">Phase 2</span>
       </div>
       <div className="container">
         <div className="tabs">
-          {["dashboard", "applications", "jobs", "sponsors", "resume", "outreach", "follow-ups", "data"].map((t) => (
+          {["today", "dashboard", "applications", "jobs", "sponsors", "network", "resume", "outreach", "follow-ups", "profile", "data"].map((t) => (
             <button key={t} className={"tab " + (tab === t ? "active" : "")}
               onClick={() => setTab(t)}>
               {t.charAt(0).toUpperCase() + t.slice(1)}
@@ -1171,6 +1554,9 @@ function App() {
           ))}
         </div>
 
+        {tab === "today" && <Today reload={loadStats} showToast={showToast} />}
+        {tab === "network" && <Network showToast={showToast} />}
+        {tab === "profile" && <Profile showToast={showToast} />}
         {tab === "dashboard" && (
           <React.Fragment>
             <Cards stats={stats} />

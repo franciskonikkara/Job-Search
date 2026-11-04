@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import threading
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
@@ -13,6 +14,7 @@ from .database import init_db
 from .routers import (
     applications,
     contacts,
+    daily,
     dashboard,
     discover,
     followups,
@@ -20,6 +22,7 @@ from .routers import (
     io_excel,
     jobs,
     outreach,
+    profile,
     resume,
     sponsors,
 )
@@ -27,9 +30,22 @@ from .routers import (
 settings = get_settings()
 
 
+def _warm_sponsor_index() -> None:
+    """Build the ~160k-company match index off the request path."""
+    from .database import SessionLocal
+    from .job_sources import sponsor_index
+
+    db = SessionLocal()
+    try:
+        sponsor_index(db)
+    finally:
+        db.close()
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     init_db()
+    threading.Thread(target=_warm_sponsor_index, daemon=True).start()
     yield
 
 
@@ -59,6 +75,8 @@ app.include_router(sponsors.router)
 app.include_router(discover.router)
 app.include_router(resume.router)
 app.include_router(outreach.router)
+app.include_router(daily.router)
+app.include_router(profile.router)
 
 
 @app.get("/api/health", tags=["health"])

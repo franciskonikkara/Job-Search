@@ -1,4 +1,4 @@
-"""Live job fetching from public ATS (applicant tracking system) APIs.
+﻿"""Live job fetching from public ATS (applicant tracking system) APIs.
 
 These are official, publicly documented JSON endpoints that companies expose
 to power their own job boards. They return ONLY currently-open postings, so
@@ -17,6 +17,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+import html
+import re
+
 import requests
 
 _UA = {"User-Agent": "Mozilla/5.0 (compatible; JobCopilot/1.0)"}
@@ -32,12 +35,26 @@ class ATSJob:
     remote: bool
     platform: str
     posted: str | None = None
+    description: str | None = None
 
 
 @dataclass
 class ATSFetchResult:
     jobs: list[ATSJob] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
+
+
+def html_to_text(raw: str | None) -> str | None:
+    """Plain text from (possibly entity-escaped) posting HTML."""
+    if not raw:
+        return None
+    t = html.unescape(html.unescape(raw))
+    t = re.sub(r"(?i)<\s*(br|/p|/li|/h\d|/div)\s*/?>", "\n", t)
+    t = re.sub(r"(?i)<\s*li[^>]*>", "- ", t)
+    t = re.sub(r"<[^>]+>", " ", t)
+    t = re.sub(r"[ \t\xa0]+", " ", t)
+    t = re.sub(r"\n\s*\n+", "\n\n", t)
+    return t.strip() or None
 
 
 def _is_remote(text: str | None) -> bool:
@@ -47,7 +64,7 @@ def _is_remote(text: str | None) -> bool:
 
 def fetch_greenhouse(slug: str, company: str | None = None) -> ATSFetchResult:
     res = ATSFetchResult()
-    url = f"https://boards-api.greenhouse.io/v1/boards/{slug}/jobs?content=false"
+    url = f"https://boards-api.greenhouse.io/v1/boards/{slug}/jobs?content=true"
     try:
         r = requests.get(url, headers=_UA, timeout=_TIMEOUT)
         if r.status_code != 200:
@@ -63,7 +80,8 @@ def fetch_greenhouse(slug: str, company: str | None = None) -> ATSFetchResult:
                 url=j.get("absolute_url"),
                 remote=_is_remote(loc),
                 platform="greenhouse",
-                posted=j.get("updated_at") or j.get("first_published"),
+                posted=j.get("first_published") or j.get("updated_at"),
+                description=html_to_text(j.get("content")),
             ))
     except requests.RequestException as exc:
         res.errors.append(f"greenhouse:{slug} {exc}")
@@ -93,10 +111,21 @@ def fetch_lever(slug: str, company: str | None = None) -> ATSFetchResult:
                 or (j.get("workplaceType") == "remote"),
                 platform="lever",
                 posted=str(j.get("createdAt")) if j.get("createdAt") else None,
+                description=_lever_description(j),
             ))
     except requests.RequestException as exc:
         res.errors.append(f"lever:{slug} {exc}")
     return res
+
+
+def _lever_description(j: dict) -> str | None:
+    parts = [j.get("descriptionPlain") or ""]
+    for block in j.get("lists") or []:
+        parts.append(block.get("text") or "")
+        parts.append(html_to_text(block.get("content")) or "")
+    parts.append(j.get("additionalPlain") or "")
+    text = "\n".join(p for p in parts if p).strip()
+    return text or None
 
 
 def fetch_ashby(slug: str, company: str | None = None) -> ATSFetchResult:
@@ -118,6 +147,8 @@ def fetch_ashby(slug: str, company: str | None = None) -> ATSFetchResult:
                 remote=bool(j.get("isRemote")) or _is_remote(loc),
                 platform="ashby",
                 posted=j.get("publishedDate"),
+                description=j.get("descriptionPlain")
+                or html_to_text(j.get("descriptionHtml")),
             ))
     except requests.RequestException as exc:
         res.errors.append(f"ashby:{slug} {exc}")

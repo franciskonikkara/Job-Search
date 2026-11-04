@@ -148,6 +148,8 @@ class Job(Base):
 
     match_score: Mapped[int | None] = mapped_column(Integer, nullable=True)
     date_discovered: Mapped[date] = mapped_column(Date, default=date.today)
+    # When the employer posted it (from the ATS / job board), if known.
+    posted_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
 
     company: Mapped["Company | None"] = relationship(back_populates="jobs")
@@ -277,6 +279,53 @@ class DolIngest(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime, server_default=func.now(), onupdate=func.now()
     )
+
+
+class ATSBoard(Base):
+    """Cached result of probing which ATS board (if any) a company uses.
+
+    Probing costs several HTTP requests per company, so the answer is stored
+    and re-checked only after it goes stale. platform/slug are None when no
+    board was found.
+    """
+
+    __tablename__ = "ats_boards"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    company_name: Mapped[str] = mapped_column(String(255))
+    normalized_name: Mapped[str] = mapped_column(String(255), unique=True, index=True)
+    platform: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    slug: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    checked_at: Mapped[date] = mapped_column(Date, default=date.today)
+
+
+class DailyPick(Base):
+    """One of the curated jobs for a given day, plus everything prepared for it."""
+
+    __tablename__ = "daily_picks"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    pick_date: Mapped[date] = mapped_column(Date, index=True)
+    job_id: Mapped[int] = mapped_column(ForeignKey("jobs.id"), index=True)
+    rank: Mapped[int] = mapped_column(Integer)
+    score: Mapped[int] = mapped_column(Integer)
+    # JSON: {"role": n, "seniority": n, "sponsor": n, "network": n, ...}
+    breakdown: Mapped[str | None] = mapped_column(Text, nullable=True)
+    reasons: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # new -> tailored -> applied | skipped
+    status: Mapped[str] = mapped_column(String(32), default="new", index=True)
+
+    ats_before: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    ats_after: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    tailored_resume: Mapped[str | None] = mapped_column(Text, nullable=True)
+    tailored_resume_path: Mapped[str | None] = mapped_column(String(1024), nullable=True)
+    cover_letter: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # JSON list of {name, title, linkedin_url, kind, message}
+    referral_drafts: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+    job: Mapped["Job"] = relationship()
 
 
 class JobFetchRun(Base):
