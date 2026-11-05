@@ -3,12 +3,13 @@ from __future__ import annotations
 
 from datetime import date
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from .. import bulletin, models, schemas
-from ..database import get_db
+from .. import bulletin, everify, models, schemas
+from ..database import SessionLocal, get_db
+from ..startups import import_yc, startup_search_links
 
 router = APIRouter(prefix="/api/sponsors", tags=["sponsors"])
 
@@ -52,7 +53,97 @@ def list_sponsors(
             | (func.coalesce(models.Company.uscis_last_fiscal_year, 0) >= cutoff)
         )
     stmt = stmt.limit(limit)
-    return db.execute(stmt).scalars().all()
+    rows = db.execute(stmt).scalars().all()
+    everify.annotate(db, rows)
+    return rows
+
+
+@router.get("/startups", response_model=list[schemas.SponsorOut])
+def list_startups(
+    db: Session = Depends(get_db),
+    search: str | None = Query(default=None),
+    everify_only: bool = Query(default=False),
+    limit: int = Query(default=200, le=1000),
+):
+    """YC startups that are hiring, H-1B sponsors / E-Verify employers first."""
+    stmt = select(models.Company).where(models.Company.startup_source.is_not(None))
+    if search:
+        stmt = stmt.where(models.Company.name.ilike(f"%{search.lower()}%"))
+    rows = db.execute(stmt).scalars().all()
+    everify.annotate(db, rows)
+    if everify_only:
+        rows = [c for c in rows if c.everify_status == "Open"]
+    rows.sort(key=lambda c: (-(c.sponsorship_score or 0),
+                             c.everify_status != "Open", c.name))
+    return rows[:limit]
+
+
+@router.post("/startups/import")
+def import_startups(db: Session = Depends(get_db)):
+    return import_yc(db).__dict__
+
+
+def _run_everify(ingest_id: int) -> None:
+    db = SessionLocal()
+    try:
+        ing = db.get(models.DolIngest, ingest_id)
+
+        def progress(i: int, n: int, rows: int) -> None:
+            ing.status, ing.rows_read = "importing", rows
+            ing.message = f"page {i} of {n}"
+            db.commit()
+
+        r = everify.import_everify(db, progress=progress)
+        ing.status, ing.rows_read = "done", r.rows
+        ing.companies_upserted = r.open_accounts
+        ing.message = f"{r.rows:,} E-Verify employers ({r.open_accounts:,} open accounts)"
+        db.commit()
+    except Exception as exc:  # noqa: BLE001
+        db.rollback()
+        ing = db.get(models.DolIngest, ingest_id)
+        ing.status, ing.message = "error", f"E-Verify import failed: {exc}"
+        db.commit()
+    finally:
+        db.close()
+
+
+@router.post("/everify/import", status_code=202)
+def start_everify_import(background: BackgroundTasks, db: Session = Depends(get_db)):
+    """Refresh E-Verify employers from e-verify.gov (~8 minutes, background).
+
+    Progress shows in the Data tab's import list (GET /api/h1b/ingests).
+    """
+    ing = models.DolIngest(source_url=everify.PAGE_URL, filename="E-Verify employers",
+                           status="pending")
+    db.add(ing)
+    db.commit()
+    background.add_task(_run_everify, ing.id)
+    return {"ingest_id": ing.id}
+
+
+@router.get("/check")
+def check_company(name: str = Query(..., min_length=2), db: Session = Depends(get_db)):
+    """H-1B history and E-Verify status for any company name."""
+    from ..job_sources import best_sponsor, sponsor_index
+
+    sponsor = best_sponsor(sponsor_index(db), name)
+    ev = everify.lookup(db, name) if everify.table_loaded(db) else None
+    return {
+        "query": name,
+        "h1b": {"name": sponsor.name, "score": sponsor.sponsorship_score,
+                "approvals": sponsor.approvals} if sponsor else None,
+        "everify": {"name": ev.name, "dba": ev.dba, "status": ev.status,
+                    "enrolled": ev.enrolled, "workforce": ev.workforce,
+                    "states": ev.states} if ev else None,
+        "everify_loaded": everify.table_loaded(db),
+    }
+
+
+@router.get("/startup-links", response_model=list[schemas.QueryOut])
+def startup_links(role: str = Query(default="Security Engineer")):
+    """Searches on startup job sites (Wellfound, hiring.cafe, YC) to open yourself."""
+    return [{"label": q["label"], "query": role, "url": q["url"]}
+            for q in startup_search_links(role)]
 
 
 @router.get("/{company_id}/career-links", response_model=list[schemas.QueryOut])

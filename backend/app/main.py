@@ -5,8 +5,9 @@ import os
 import threading
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 
 from .config import get_settings
@@ -79,6 +80,15 @@ app.include_router(daily.router)
 app.include_router(profile.router)
 
 
+@app.middleware("http")
+async def no_stale_frontend(request: Request, call_next):
+    """Make browsers revalidate app.js/styles.css so updates show on reload."""
+    response = await call_next(request)
+    if not request.url.path.startswith("/api"):
+        response.headers["Cache-Control"] = "no-cache"
+    return response
+
+
 @app.get("/api/health", tags=["health"])
 def health():
     return {"status": "ok"}
@@ -89,6 +99,21 @@ def health():
 _FRONTEND_DIR = os.path.join(
     os.path.dirname(os.path.dirname(os.path.dirname(__file__))), "frontend"
 )
+@app.get("/", include_in_schema=False)
+def index() -> HTMLResponse:
+    """index.html with ?v=<mtime> on app.js/styles.css.
+
+    Babel fetches app.js itself and browsers happily reuse a stale cached
+    copy, so a changing URL is the only reliable way to get edits picked up.
+    """
+    with open(os.path.join(_FRONTEND_DIR, "index.html"), encoding="utf-8") as fh:
+        html = fh.read()
+    for name in ("app.js", "styles.css"):
+        mtime = int(os.path.getmtime(os.path.join(_FRONTEND_DIR, name)))
+        html = html.replace(f'"/{name}"', f'"/{name}?v={mtime}"')
+    return HTMLResponse(html)
+
+
 if os.path.isdir(_FRONTEND_DIR):
     app.mount(
         "/", StaticFiles(directory=_FRONTEND_DIR, html=True), name="frontend"

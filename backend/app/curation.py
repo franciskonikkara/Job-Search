@@ -7,10 +7,14 @@ Hard filters (a job failing any is never picked):
   - the JD says no visa sponsorship / US citizens only (if enabled),
   - the JD needs a security clearance (if enabled),
   - outside the US (if us_only), or an excluded company,
-  - already tracked as an application, or picked on an earlier day.
+  - already tracked as an application, or applied to / skipped on an
+    earlier day.
+Jobs picked on an earlier day that you didn't act on carry over after the
+fresh jobs (keeping any tailored resume), so the list stays full.
 
 Score (0-100):
-  role fit 20 · seniority 15 · H-1B sponsorship history 30 ·
+  role fit 20 · seniority 15 · work authorization 30 (H-1B history, or 18 for
+  an E-Verify employer, which can hire on STEM OPT) ·
   LinkedIn network 15 · resume keyword match 15 · freshness 5
 At most profile.max_per_company jobs per company, so one big employer can't
 fill the list.
@@ -34,6 +38,7 @@ from .cyber_taxonomy import (
     requires_clearance,
     says_no_sponsorship,
 )
+from .everify import annotate as everify_annotate
 from .job_sources import network_index
 from .profile import load_profile, target_categories
 from .referrals import contacts_for, template_drafts
@@ -67,6 +72,11 @@ def is_us_location(loc: str | None) -> bool:
     if _US.search(loc):
         return True
     return not _NON_US.search(loc)
+
+
+# Work-authorization points for an E-Verify employer with no H-1B history
+# (out of 30): a real OPT / STEM OPT option, but not a sponsorship signal.
+_EVERIFY_POINTS = 18
 
 
 @dataclass
@@ -115,15 +125,22 @@ def _evaluate(job: models.Job, profile: dict, cats: set[str],
     if years is not None:
         reasons.append(f"asks {years}+ yrs")
 
+    # Work authorization: H-1B history, or E-Verify enrollment (needed for
+    # STEM OPT), whichever is stronger.
     sponsor = (company.sponsorship_score or 0) if company else 0
-    b["sponsor"] = round(sponsor * 0.30)
+    everify = bool(company and company.everify_status == "Open")
+    b["sponsor"] = max(round(sponsor * 0.30), _EVERIFY_POINTS if everify else 0)
     if company and sponsor:
         appr = (company.uscis_initial_approvals or 0) + (
             company.uscis_continuing_approvals or 0)
         reasons.append(f"H-1B score {sponsor}"
                        + (f" ({appr:,} approvals)" if appr else ""))
-    else:
-        reasons.append("no H-1B history found")
+    elif not everify:
+        reasons.append("no H-1B or E-Verify record found")
+    if everify:
+        reasons.append("E-Verify (OPT / STEM OPT ok)")
+    if company and company.startup_source:
+        reasons.append(f"{company.startup_source} startup")
 
     contacts = contacts_for(network, cname) if cname else []
     if contacts:
@@ -179,7 +196,17 @@ def curate(db: Session, *, pick_date: date | None = None,
         select(models.DailyPick).where(models.DailyPick.pick_date == pick_date)
     ).scalars().all()
 
-    picked_before = set(db.execute(select(models.DailyPick.job_id)).scalars())
+    # Earlier days' picks: applied/skipped jobs never come back; untouched ones
+    # carry over (after today's fresh jobs) so the list stays full.
+    earlier = db.execute(
+        select(models.DailyPick).where(models.DailyPick.pick_date < pick_date)
+        .order_by(models.DailyPick.pick_date)
+    ).scalars().all()
+    handled = {p.job_id for p in earlier if p.status in ("applied", "skipped")}
+    carry_from: dict[int, models.DailyPick] = {
+        p.job_id: p for p in earlier if p.job_id not in handled  # latest wins
+    }
+    today_ids = {p.job_id for p in kept}
     since = pick_date - timedelta(days=int(profile.get("candidate_days") or 21))
     jobs = db.execute(
         select(models.Job)
@@ -189,12 +216,14 @@ def curate(db: Session, *, pick_date: date | None = None,
 
     cats = target_categories(profile)
     network = network_index(db)
+    everify_annotate(db, {j.company for j in jobs if j.company})
     excluded = {normalize_name(n) for n in profile.get("exclude_companies") or []}
     candidates = [
-        c for j in jobs if j.id not in picked_before
+        c for j in jobs if j.id not in handled and j.id not in today_ids
         if (c := _evaluate(j, profile, cats, network, excluded)) is not None
     ]
-    candidates.sort(key=lambda c: (-c.score, -(c.ats or 0)))
+    # Fresh jobs first, then carry-overs; best score first within each.
+    candidates.sort(key=lambda c: (c.job.id in carry_from, -c.score, -(c.ats or 0)))
 
     per_co: dict[int | None, int] = {}
     for p in kept:
@@ -209,19 +238,35 @@ def curate(db: Session, *, pick_date: date | None = None,
         per_co[cid] = per_co.get(cid, 0) + 1
         chosen.append(c)
 
-    start = max((p.rank for p in kept), default=0)
-    for i, c in enumerate(chosen, start=start + 1):
+    for c in chosen:
         cname = c.job.company.name if c.job.company else ""
-        db.add(models.DailyPick(
-            pick_date=pick_date, job_id=c.job.id, rank=i, score=c.score,
-            breakdown=json.dumps(c.breakdown), reasons=" · ".join(c.reasons),
-            ats_before=c.ats,
+        reasons = c.reasons
+        pick = models.DailyPick(
+            pick_date=pick_date, job_id=c.job.id, rank=0, score=c.score,
+            breakdown=json.dumps(c.breakdown), ats_before=c.ats,
             referral_drafts=json.dumps(
                 template_drafts(profile, c.job, cname, c.contacts)),
-        ))
+        )
+        prev = carry_from.get(c.job.id)
+        if prev is not None:
+            reasons = reasons + [f"carried over from {prev.pick_date.isoformat()}"]
+            if prev.status == "tailored":
+                # Keep the work already done instead of tailoring again.
+                pick.status = "tailored"
+                pick.tailored_resume = prev.tailored_resume
+                pick.tailored_resume_path = prev.tailored_resume_path
+                pick.ats_after = prev.ats_after
+                pick.cover_letter = prev.cover_letter
+                pick.referral_drafts = prev.referral_drafts
+        pick.reasons = " · ".join(reasons)
+        db.add(pick)
+    db.flush()
+
+    # Renumber the whole day 1..N by score so kept picks don't leave gaps.
+    picks = db.execute(select(models.DailyPick).where(
+        models.DailyPick.pick_date == pick_date)).scalars().all()
+    picks.sort(key=lambda p: (-p.score, -(p.ats_before or 0), p.id))
+    for i, p in enumerate(picks, start=1):
+        p.rank = i
     db.commit()
-    return sorted(
-        db.execute(select(models.DailyPick).where(
-            models.DailyPick.pick_date == pick_date)).scalars().all(),
-        key=lambda p: p.rank,
-    )
+    return picks

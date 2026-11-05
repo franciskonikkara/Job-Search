@@ -111,6 +111,15 @@ class Company(Base):
         Integer, nullable=True
     )
 
+    # E-Verify enrollment ("Open" / "Terminated"), looked up by name. An
+    # Open account is what STEM OPT requires of an employer.
+    everify_status: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    # The E-Verify employer name it matched (shown so a fuzzy match can be checked).
+    everify_name: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    everify_checked: Mapped[date | None] = mapped_column(Date, nullable=True)
+    # Where we learned it's a startup, e.g. "YC W24".
+    startup_source: Mapped[str | None] = mapped_column(String(64), nullable=True)
+
     # 0-100 signal computed from filing volume + recency. NOT a guarantee.
     sponsorship_score: Mapped[int] = mapped_column(Integer, default=0)
     sponsorship_status: Mapped[SponsorshipStatus] = mapped_column(
@@ -279,6 +288,26 @@ class DolIngest(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime, server_default=func.now(), onupdate=func.now()
     )
+
+
+class EVerifyEmployer(Base):
+    """One employer from the official E-Verify Employer Search (e-verify.gov).
+
+    core / dba_core are company_match core names, indexed for lookups.
+    """
+
+    __tablename__ = "everify_employers"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(512))
+    dba: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    core: Mapped[str] = mapped_column(String(512), index=True)
+    dba_core: Mapped[str | None] = mapped_column(String(512), nullable=True, index=True)
+    status: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    enrolled: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    workforce: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    states: Mapped[str | None] = mapped_column(Text, nullable=True)
+    everify_plus: Mapped[str | None] = mapped_column(String(8), nullable=True)
 
 
 class ATSBoard(Base):

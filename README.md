@@ -273,6 +273,25 @@ How a day works:
    Submit.** It never submits for you and never solves CAPTCHAs. Then click
    *Applied* to move it into your tracker.
 
+### E-Verify (OPT / STEM OPT) and startups
+
+- **E-Verify employers.** An employer must be enrolled in E-Verify to hire on
+  the STEM OPT extension, so an E-Verify company is a real option even with no
+  H-1B history. The app reads the official
+  [E-Verify Employer Search](https://www.e-verify.gov/e-verify-employer-search)
+  (about 1.27M employers) through the dashboard's own Tableau API in headless
+  Edge, which takes about 8 minutes, and refreshes it weekly during the daily
+  run. Use `python -m app.cli import-everify` or *Data → Refresh E-Verify
+  list*. In curation, an E-Verify employer gets at least 18 of the 30
+  work-authorization points, and Today has an *E-Verify / OPT* filter.
+- **Startups.** Hiring YC companies with US or remote roles come from the
+  open-source [yc-oss](https://github.com/yc-oss/api) copy of YC's public
+  directory (refreshed daily). Their Greenhouse / Lever / Ashby boards are
+  searched like network companies. The **Startups** tab lists them with H-1B
+  and E-Verify status, offers a "check any company" lookup, and links to
+  Wellfound, hiring.cafe and Work at a Startup searches. Those sites aren't
+  scraped: Wellfound's terms forbid it and hiring.cafe has no public API.
+
 ### One-time setup
 
 1. **Profile tab**: check your details, form answers, role families and master

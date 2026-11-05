@@ -4,10 +4,12 @@ Sources:
   1. Company career boards (Greenhouse / Lever / Ashby public APIs) for
        - the curated cyber-employer list (ats_directory.COMPANIES),
        - every company where you have a LinkedIn connection,
-       - the top H-1B sponsors by sponsorship score.
+       - the top H-1B sponsors by sponsorship score,
+       - YC startups that are hiring (startups.import_yc).
      Which board a company uses is probed once and cached (ATSBoard).
   2. Indeed + Google Jobs via JobSpy, one search per target-role term. These
-     are kept only when the employer is an H-1B sponsor or in your network,
+     are kept only when the employer is an H-1B sponsor, in your network, a
+     YC startup, or enrolled in E-Verify (so it can hire on STEM OPT),
      which is how Workday / custom-site employers (Amazon, Microsoft, banks)
      get covered. The employer's own apply link is preferred when present.
 
@@ -31,7 +33,10 @@ from .ats_directory import _probe, default_companies
 from .ats_fetch import ATSJob, fetch_company
 from .company_match import CompanyIndex, core_tokens, match_keys
 from .cyber_taxonomy import categorize, is_cyber
+from .everify import lookup as everify_lookup
+from .everify import table_loaded as everify_loaded
 from .profile import ROLE_FAMILIES, load_profile
+from .startups import startup_boards, website_slug
 from .utils import normalize_name, normalize_title
 
 log = logging.getLogger(__name__)
@@ -131,8 +136,9 @@ def _greenhouse_name_matches(slug: str, name: str) -> bool:
     return bool(set(match_keys(board_name)) & set(match_keys(name)))
 
 
-def _probe_company(name: str) -> tuple[str | None, str | None]:
-    for slug in _candidate_slugs(name):
+def _probe_company(name: str, extra_slugs: tuple[str, ...] = ()
+                   ) -> tuple[str | None, str | None]:
+    for slug in dict.fromkeys([*_candidate_slugs(name), *extra_slugs]):
         for platform in ("greenhouse", "lever", "ashby"):
             if not _probe(platform, slug):
                 continue
@@ -142,8 +148,14 @@ def _probe_company(name: str) -> tuple[str | None, str | None]:
     return None, None
 
 
-def resolve_boards(db: Session, names: list[str]) -> list[tuple[str, str, str]]:
-    """(name, platform, slug) for each name that has a board, probing as needed."""
+def resolve_boards(db: Session, names: list[str],
+                   hints: dict[str, list[str]] | None = None
+                   ) -> list[tuple[str, str, str]]:
+    """(name, platform, slug) for each name that has a board, probing as needed.
+
+    hints: extra slugs to try per name (e.g. a startup's website domain).
+    """
+    hints = hints or {}
     cutoff = date.today() - timedelta(days=_BOARD_MAX_AGE_DAYS)
     by_norm = {normalize_name(n): n for n in names if n and normalize_name(n)}
     cached = {
@@ -156,7 +168,8 @@ def resolve_boards(db: Session, names: list[str]) -> list[tuple[str, str, str]]:
                 if norm not in cached or cached[norm].checked_at < cutoff]
     if to_probe:
         with ThreadPoolExecutor(max_workers=_WORKERS) as pool:
-            probed = list(pool.map(_probe_company, to_probe))
+            probed = list(pool.map(
+                lambda n: _probe_company(n, tuple(hints.get(n, ()))), to_probe))
         for name, (platform, slug) in zip(to_probe, probed):
             norm = normalize_name(name)
             row = cached.get(norm) or models.ATSBoard(
@@ -170,7 +183,7 @@ def resolve_boards(db: Session, names: list[str]) -> list[tuple[str, str, str]]:
 
 
 def board_targets(db: Session) -> list[tuple[str, str, str]]:
-    """Curated boards + boards for network companies and top sponsors."""
+    """Curated boards + boards for network companies, top sponsors, startups."""
     targets = default_companies()
     network_names = db.execute(
         select(models.Company.name)
@@ -187,8 +200,11 @@ def board_targets(db: Session) -> list[tuple[str, str, str]]:
         )
         .limit(_TOP_SPONSORS)
     ).scalars().all()
+    startups = startup_boards(db)
+    hints = {c.name: [s] for c in startups if (s := website_slug(c.website))}
+    names = list(network_names) + list(sponsor_names) + [c.name for c in startups]
     have = {(p, s) for _, p, s in targets}
-    for name, plat, slug in resolve_boards(db, list(network_names) + list(sponsor_names)):
+    for name, plat, slug in resolve_boards(db, names, hints):
         if (plat, slug) not in have:
             targets.append((name, plat, slug))
             have.add((plat, slug))
@@ -233,6 +249,13 @@ class JobStore:
         }
 
     def company_for(self, name: str) -> Sponsor | models.Company | None:
+        # A startup's own record wins over a fuzzy sponsor match, so
+        # "Lucid (YC W25)" isn't credited with Lucid Motors' H-1B history.
+        exact = self.db.execute(select(models.Company).where(
+            models.Company.normalized_name == normalize_name(name),
+            models.Company.startup_source.is_not(None))).scalar_one_or_none()
+        if exact is not None:
+            return exact
         return best_sponsor(self.sponsors, name) or crud.get_or_create_company(
             self.db, name)
 
@@ -317,6 +340,9 @@ def gather_jobspy(db: Session, store: JobStore, network: CompanyIndex,
         result.errors.append("jobspy not installed; skipped Indeed/Google")
         return
     profile = load_profile()
+    startup_names: CompanyIndex[bool] = CompanyIndex()
+    startup_names.add_all((c.name, True) for c in startup_boards(db))
+    everify_ok = everify_loaded(db)
     terms: list[str] = []
     for key in profile.get("target_roles") or []:
         terms.extend(ROLE_FAMILIES.get(key, {}).get("search_terms", []))
@@ -343,11 +369,15 @@ def gather_jobspy(db: Session, store: JobStore, network: CompanyIndex,
             if not company:
                 continue
             sponsor = best_sponsor(store.sponsors, company)
-            in_network = bool(network.lookup(company))
-            if not in_network and (
-                sponsor is None
-                or (sponsor.sponsorship_score or 0) < _JOBSPY_MIN_SPONSOR_SCORE
-            ):
+            keep = (
+                (sponsor is not None
+                 and sponsor.sponsorship_score >= _JOBSPY_MIN_SPONSOR_SCORE)
+                or bool(network.lookup(company))
+                or startup_names.lookup(company)
+                or (everify_ok and (hit := everify_lookup(db, company)) is not None
+                    and hit.status == "Open")
+            )
+            if not keep:
                 continue
             url = row.get("job_url_direct") or row.get("job_url") or None
             store.add(

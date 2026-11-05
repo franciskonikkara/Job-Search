@@ -362,6 +362,19 @@ function DataTools({ reload, showToast }) {
         from the DOL performance page and use "Import DOL File".
       </div>
       <DolTools showToast={showToast} />
+
+      <h2 style={{ marginTop: 28 }}>E-Verify employers (OPT / STEM OPT)</h2>
+      <div className="pill-note">
+        Employers must be enrolled in E-Verify to hire on the STEM OPT extension. This reads the official
+        E-Verify Employer Search on e-verify.gov (about 1.27 million employers) in the background, which takes
+        around 8 minutes. The daily run refreshes it weekly. Progress shows in the import list above.
+      </div>
+      <div className="toolbar">
+        <button className="btn secondary" onClick={async () => {
+          try { await api("/api/sponsors/everify/import", { method: "POST" }); showToast("E-Verify import started (about 8 minutes)"); }
+          catch (e) { showToast("Error: " + e.message); }
+        }}>Refresh E-Verify list</button>
+      </div>
     </div>
   );
 }
@@ -520,7 +533,7 @@ function Sponsors({ showToast }) {
           <tr>
             <th>Company</th><th className="right">Score</th><th className="right">Approvals</th>
             <th className="right">Recent</th><th className="right">Last FY</th>
-            <th>Status</th><th className="right">Find Jobs</th>
+            <th>E-Verify</th><th className="right">Find Jobs</th>
           </tr>
         </thead>
         <tbody>
@@ -531,7 +544,7 @@ function Sponsors({ showToast }) {
               <td className="right muted">{((c.uscis_initial_approvals || 0) + (c.uscis_continuing_approvals || 0)) || c.h1b_filings_total}</td>
               <td className="right muted">{c.h1b_filings_recent || "—"}</td>
               <td className="right muted">{c.uscis_last_fiscal_year || c.h1b_last_filing_year || "—"}</td>
-              <td className="muted">{c.sponsorship_status}</td>
+              <td>{c.everify_status === "Open" ? <span className="badge applied" title={`Matched E-Verify employer: ${c.everify_name}`}>E-Verify</span> : <span className="muted">{c.everify_status || "—"}</span>}</td>
               <td className="right"><button className="btn secondary" onClick={() => showLinks(c)}>Links</button></td>
             </tr>
           ))}
@@ -1111,6 +1124,21 @@ function copyText(text, showToast) {
   );
 }
 
+// H-1B / E-Verify / startup chips for a company.
+function AuthBadges({ company }) {
+  const chips = [];
+  if (company.sponsorship_score >= 40) chips.push(["H-1B", "interview", "Has sponsored H-1B visas (USCIS/DOL data)"]);
+  if (company.everify === "Open") chips.push(["E-Verify", "applied",
+    `Enrolled in E-Verify as "${company.everify_name}": can hire on OPT / STEM OPT. Matched by name, so double-check short or common names.`]);
+  if (company.startup) chips.push([company.startup, "offer", "Startup"]);
+  if (!chips.length) return null;
+  return (
+    <div style={{ display: "flex", gap: 4, marginTop: 4, flexWrap: "wrap" }}>
+      {chips.map(([label, cls, title]) => <span key={label} className={"badge " + cls} title={title}>{label}</span>)}
+    </div>
+  );
+}
+
 function pickBadge(status) {
   return { new: "saved", tailored: "applied", applied: "interview", skipped: "rejected" }[status] || "saved";
 }
@@ -1188,7 +1216,7 @@ function PickDetail({ pick, onClose, showToast, onAutofill }) {
             <p className="muted">{pick.reasons}</p>
             <table>
               <tbody>
-                {[["role", "Role fit", 20], ["seniority", "Seniority fit", 15], ["sponsor", "H-1B sponsorship history", 30],
+                {[["role", "Role fit", 20], ["seniority", "Seniority fit", 15], ["sponsor", "Work authorization (H-1B history, or E-Verify for OPT)", 30],
                   ["network", "LinkedIn network", 15], ["resume", "Resume keyword match", 15], ["fresh", "Freshness", 5]]
                   .map(([k, label, max]) => (
                     <tr key={k}><td>{label}</td><td className="right">{pick.breakdown[k] ?? 0} / {max}</td></tr>
@@ -1273,8 +1301,13 @@ function Today({ reload, showToast }) {
     } catch (e) { showToast("Error: " + e.message); }
   }
 
+  const isOpen = (p) => p.status === "new" || p.status === "tailored";
   const picks = data.picks.filter((p) =>
-    filter === "all" ? true : filter === "open" ? (p.status === "new" || p.status === "tailored") : p.status === filter);
+    filter === "all" ? true
+      : filter === "open" ? isOpen(p)
+      : filter === "everify" ? isOpen(p) && p.company.everify === "Open"
+      : filter === "startup" ? isOpen(p) && !!p.company.startup
+      : p.status === filter);
   const count = (s) => data.picks.filter((p) => p.status === s).length;
   const tailored = data.picks.filter((p) => p.ats_after != null);
   const avgAfter = tailored.length ? Math.round(tailored.reduce((a, p) => a + p.ats_after, 0) / tailored.length) : null;
@@ -1282,7 +1315,7 @@ function Today({ reload, showToast }) {
   return (
     <div>
       <div className="cards">
-        <div className="card"><div className="label">Today's jobs</div><div className="value accent">{data.picks.length}</div></div>
+        <div className="card"><div className="label">Today's jobs</div><div className="value accent">{data.picks.length}{data.target ? <span className="muted" style={{ fontSize: 16 }}> / {data.target}</span> : null}</div></div>
         <div className="card"><div className="label">Tailored</div><div className="value">{tailored.length}</div></div>
         <div className="card"><div className="label">Applied</div><div className="value green">{count("applied")}</div></div>
         <div className="card"><div className="label">Avg ATS (tailored)</div><div className="value amber">{avgAfter != null ? avgAfter + "%" : "—"}</div></div>
@@ -1296,6 +1329,8 @@ function Today({ reload, showToast }) {
           </select>
           <select value={filter} onChange={(e) => setFilter(e.target.value)}>
             <option value="open">To do</option>
+            <option value="everify">E-Verify / OPT</option>
+            <option value="startup">Startups</option>
             <option value="all">All</option>
             <option value="applied">Applied</option>
             <option value="skipped">Skipped</option>
@@ -1306,6 +1341,13 @@ function Today({ reload, showToast }) {
           <button className="btn secondary" onClick={tailor}>Tailor with Claude</button>
           <button className="btn ghost" onClick={ingest}>Import results</button>
         </div>
+        {data.picks.length > 0 && data.target && data.picks.length < data.target && (
+          <div className="pill-note">
+            Only {data.picks.length} of {data.target} today: that's every job that currently passes your
+            filters (role, early-career level, years asked, US, sponsorship, clearance). Loosen them on
+            the Profile tab, or click "Find new jobs" later for fresh postings.
+          </div>
+        )}
         {run && run.status !== "done" && run.status !== "error" && (
           <div className="pill-note">Searching: {run.companies_queried} company boards checked, {run.cyber_matched} cyber roles seen, {run.inserted} new.</div>
         )}
@@ -1324,6 +1366,7 @@ function Today({ reload, showToast }) {
                 <td>
                   <a href="#" onClick={(e) => { e.preventDefault(); setDetail(p); }}><strong>{p.job.title}</strong></a>
                   <div className="muted" style={{ fontSize: 13 }}>{p.company.name} · {p.job.location || "—"}</div>
+                  <AuthBadges company={p.company} />
                 </td>
                 <td className="muted" style={{ fontSize: 12, maxWidth: 260 }}>{p.reasons}</td>
                 <td className="right muted">{p.ats_after != null ? `${p.ats_before ?? "—"}→${p.ats_after}` : (p.ats_before ?? "—")}</td>
@@ -1345,6 +1388,126 @@ function Today({ reload, showToast }) {
         </table>
       </div>
       {detail && <PickDetail pick={detail} onClose={() => setDetail(null)} showToast={showToast} onAutofill={autofill} />}
+    </div>
+  );
+}
+
+// --- Startups tab ------------------------------------------------------------
+function CompanyCheck() {
+  const [name, setName] = useState("");
+  const [r, setR] = useState(null);
+  async function check() {
+    if (name.trim().length < 2) return;
+    setR(await api("/api/sponsors/check?name=" + encodeURIComponent(name.trim())));
+  }
+  return (
+    <div style={{ marginTop: 6 }}>
+      <label>Check any company: H-1B history and E-Verify (OPT / STEM OPT)</label>
+      <div className="toolbar">
+        <input type="text" placeholder="e.g. Vanta" value={name} onChange={(e) => setName(e.target.value)}
+          onKeyDown={(e) => e.key === "Enter" && check()} />
+        <button className="btn secondary" onClick={check}>Check</button>
+      </div>
+      {r && (
+        <div className="pill-note">
+          <strong>H-1B:</strong>{" "}
+          {r.h1b ? `${r.h1b.name}: score ${r.h1b.score}, ${r.h1b.approvals.toLocaleString()} approvals` : "no H-1B filings found"}
+          <br />
+          <strong>E-Verify:</strong>{" "}
+          {!r.everify_loaded ? "E-Verify list not loaded yet (Data tab → Refresh E-Verify list)"
+            : r.everify ? `${r.everify.name}${r.everify.dba && r.everify.dba !== r.everify.name ? ` (DBA ${r.everify.dba})` : ""}: ${r.everify.status}, enrolled ${r.everify.enrolled || "?"}, ${r.everify.workforce || "size not reported"}`
+            : "not found (it may be enrolled under a different legal name; check e-verify.gov)"}
+        </div>
+      )}
+    </div>
+  );
+}
+
+const STARTUP_ROLES = ["Security Engineer", "Security Analyst", "GRC Analyst",
+  "Incident Response", "Cloud Security Engineer", "Penetration Tester"];
+
+function Startups({ showToast }) {
+  const [rows, setRows] = useState([]);
+  const [search, setSearch] = useState("");
+  const [everifyOnly, setEverifyOnly] = useState(false);
+  const [role, setRole] = useState(STARTUP_ROLES[0]);
+  const [links, setLinks] = useState([]);
+  const [busy, setBusy] = useState(false);
+
+  const load = useCallback(async () => {
+    const q = new URLSearchParams();
+    if (search) q.set("search", search);
+    if (everifyOnly) q.set("everify_only", "true");
+    try { setRows(await api("/api/sponsors/startups?" + q.toString())); }
+    catch (e) { showToast("Error: " + e.message); }
+  }, [search, everifyOnly]);
+  useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    api("/api/sponsors/startup-links?role=" + encodeURIComponent(role)).then(setLinks).catch(() => {});
+  }, [role]);
+
+  async function refresh() {
+    setBusy(true);
+    try {
+      const r = await api("/api/sponsors/startups/import", { method: "POST" });
+      showToast(`${r.stored} hiring YC startups with US/remote roles`);
+      load();
+    } catch (e) { showToast("Error: " + e.message); } finally { setBusy(false); }
+  }
+
+  const ev = rows.filter((c) => c.everify_status === "Open").length;
+  const h1b = rows.filter((c) => c.sponsorship_score > 0).length;
+  return (
+    <div>
+      <div className="section">
+        <h2>Startup job sites</h2>
+        <div className="pill-note">
+          Wellfound's terms forbid scraping and hiring.cafe has no public API, so these open a search for you.
+          Turn on each site's visa-sponsorship filter. Found a startup there? Check it below.
+        </div>
+        <div className="toolbar">
+          <select value={role} onChange={(e) => setRole(e.target.value)}>
+            {STARTUP_ROLES.map((r) => <option key={r}>{r}</option>)}
+          </select>
+          {links.map((l, i) => <a key={i} className="btn ghost" href={l.url} target="_blank" rel="noreferrer">{l.label}</a>)}
+        </div>
+        <CompanyCheck />
+      </div>
+      <div className="section">
+        <h2>YC startups that are hiring ({rows.length} · {h1b} with H-1B history · {ev} on E-Verify)</h2>
+        <div className="pill-note">
+          From YC's public company directory (via the open-source yc-oss feed), refreshed daily. Their
+          Greenhouse / Lever / Ashby job boards are searched every day, so matching security roles show up on
+          the Today tab. <strong>E-Verify</strong> means the company can hire you on OPT / STEM OPT even if it
+          has never filed an H-1B.
+        </div>
+        <div className="toolbar">
+          <input type="text" placeholder="Search startup..." value={search} onChange={(e) => setSearch(e.target.value)} />
+          <label style={{ display: "flex", alignItems: "center", gap: 6, margin: 0 }}>
+            <input type="checkbox" checked={everifyOnly} onChange={(e) => setEverifyOnly(e.target.checked)} /> E-Verify only
+          </label>
+          <div style={{ flex: 1 }} />
+          <button className="btn ghost" onClick={refresh} disabled={busy}>{busy ? "Refreshing..." : "Refresh YC list"}</button>
+        </div>
+        <table>
+          <thead><tr><th>Startup</th><th>Batch</th><th className="right">H-1B score</th><th>E-Verify</th><th className="right">Links</th></tr></thead>
+          <tbody>
+            {rows.map((c) => (
+              <tr key={c.id}>
+                <td>{c.name}</td>
+                <td className="muted">{c.startup_source}</td>
+                <td className="right"><span className={"value " + scoreClass(c.sponsorship_score)}>{c.sponsorship_score || "—"}</span></td>
+                <td>{c.everify_status === "Open" ? <span className="badge applied" title={`Matched E-Verify employer: ${c.everify_name}`}>E-Verify</span> : <span className="muted">{c.everify_status || "not found"}</span>}</td>
+                <td className="right">
+                  <a className="btn ghost" target="_blank" rel="noreferrer"
+                    href={`https://www.ycombinator.com/companies?query=${encodeURIComponent(c.name)}`}>YC page</a>
+                </td>
+              </tr>
+            ))}
+            {rows.length === 0 && <tr><td colSpan="5" className="empty">No startups loaded yet. Click "Refresh YC list".</td></tr>}
+          </tbody>
+        </table>
+      </div>
     </div>
   );
 }
@@ -1546,7 +1709,7 @@ function App() {
       </div>
       <div className="container">
         <div className="tabs">
-          {["today", "dashboard", "applications", "jobs", "sponsors", "network", "resume", "outreach", "follow-ups", "profile", "data"].map((t) => (
+          {["today", "dashboard", "applications", "jobs", "sponsors", "startups", "network", "resume", "outreach", "follow-ups", "profile", "data"].map((t) => (
             <button key={t} className={"tab " + (tab === t ? "active" : "")}
               onClick={() => setTab(t)}>
               {t.charAt(0).toUpperCase() + t.slice(1)}
@@ -1556,6 +1719,7 @@ function App() {
 
         {tab === "today" && <Today reload={loadStats} showToast={showToast} />}
         {tab === "network" && <Network showToast={showToast} />}
+        {tab === "startups" && <Startups showToast={showToast} />}
         {tab === "profile" && <Profile showToast={showToast} />}
         {tab === "dashboard" && (
           <React.Fragment>

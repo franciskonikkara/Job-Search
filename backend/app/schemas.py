@@ -227,6 +227,9 @@ class SponsorOut(BaseModel):
     sponsorship_score: int
     sponsorship_status: SponsorshipStatus
     careers_url: str | None
+    everify_status: str | None = None
+    everify_name: str | None = None
+    startup_source: str | None = None
 
 
 # --- DOL ingest ------------------------------------------------------------

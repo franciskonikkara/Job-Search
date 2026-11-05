@@ -18,6 +18,7 @@ from ..curation import curate
 from ..daily import ingest_day
 from ..database import SessionLocal, get_db
 from ..job_sources import gather_all
+from ..profile import load_profile
 from ..referrals import search_links
 
 router = APIRouter(prefix="/api/daily", tags=["daily"])
@@ -60,6 +61,9 @@ def _out(p: models.DailyPick) -> dict:
             "sponsorship_score": company.sponsorship_score if company else 0,
             "approvals": ((company.uscis_initial_approvals or 0)
                           + (company.uscis_continuing_approvals or 0)) if company else 0,
+            "everify": company.everify_status if company else None,
+            "everify_name": company.everify_name if company else None,
+            "startup": company.startup_source if company else None,
         },
     }
 
@@ -77,6 +81,7 @@ def list_picks(day: str | None = Query(default=None, alias="date"),
     ).scalars().all()
     return {
         "date": d.isoformat(),
+        "target": int(load_profile().get("daily_count") or 50),
         "days": [x.isoformat() for x in days],
         "picks": [_out(p) for p in sorted(picks, key=lambda p: p.rank)],
     }
