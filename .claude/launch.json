@@ -1,0 +1,12 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "job-desk",
+      "runtimeExecutable": "C:\\Users\\Francis\\Job-Search\\.venv\\Scripts\\python.exe",
+      "runtimeArgs": ["-m", "jobagent", "serve", "--port", "8000"],
+      "cwd": "C:\\Users\\Francis\\Job-Search",
+      "port": 8000
+    }
+  ]
+}

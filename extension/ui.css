@@ -1,0 +1,21 @@
+/* Same palette as the Job Desk dashboard: paper, ink, slate, startup violet. */
+:root {
+  --paper: #eef2f6; --card: #ffffff; --ink: #14213d; --slate: #5b6b82; --line: #d5dde7;
+  --violet: #6d4aff; --green: #2f9e6b; --red: #e5484d; --amber: #b7791f;
+  color-scheme: light;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--paper); color: var(--ink);
+  font: 15px/1.5 "Atkinson Hyperlegible", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; }
+h1, h2, h3 { font-family: "Bricolage Grotesque", "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif; letter-spacing: -0.01em; margin: 0; }
+a { color: var(--violet); }
+button, input, select, textarea { font: inherit; color: inherit; }
+.btn { border: 1px solid var(--line); background: var(--card); border-radius: 8px; padding: 7px 14px; cursor: pointer; }
+.btn:hover { border-color: var(--slate); }
+.btn.primary { background: var(--ink); border-color: var(--ink); color: #fff; }
+.btn.primary:hover { background: #22325a; }
+.btn:disabled { opacity: .55; cursor: default; }
+:focus-visible { outline: 3px solid var(--violet); outline-offset: 2px; }
+.muted { color: var(--slate); }
+.ok { color: var(--green); } .bad { color: var(--red); } .meh { color: var(--amber); }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }

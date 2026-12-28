@@ -1,42 +1,22 @@
 # Python
 __pycache__/
 *.py[cod]
-*.egg-info/
 .venv/
-venv/
-env/
 .pytest_cache/
 
-# Database
-*.db
-*.sqlite
-*.sqlite3
-
-# Environment / secrets
+# Secrets
 .env
 .env.*
 !.env.example
 
-# Node / frontend
-node_modules/
-dist/
-.vite/
+# Personal data: profile + master resume, database, tailored resumes, logs,
+# Excel log, autofill browser profiles (hold sign-in cookies), reference files.
+data/
+!data/.gitkeep
+_archive/
 
 # OS / editor
 .DS_Store
 Thumbs.db
 .idea/
 .vscode/
-
-# Uploads / exports (local data)
-backend/data/uploads/
-backend/data/exports/
-
-# Personal data: profile/resume, daily picks + tailored resumes, logs,
-# LinkedIn exports, and the autofill browser profile (holds sign-in cookies).
-backend/data/profile.json
-backend/data/daily/
-backend/data/logs/
-backend/data/linkedin/
-backend/data/browser-profile/
-Connections.csv

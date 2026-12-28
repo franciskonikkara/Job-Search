@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Job Desk Autofill: profile</title>
+<link rel="stylesheet" href="ui.css">
+<link rel="stylesheet" href="options.css">
+</head>
+<body>
+<header class="top">
+  <div class="wrap">
+    <img src="icons/48.png" alt="">
+    <div><h1>Your application profile</h1>
+    <p>What the extension types into job applications. It stays in this browser and is never sent anywhere.</p></div>
+  </div>
+</header>
+<main class="wrap">
+  <section class="drop" id="drop">
+    <div>
+      <h2>Start from your resume</h2>
+      <p class="muted">PDF, Word (.docx) or text. It's read here, in the browser, and attached to applications that ask for a resume.</p>
+      <p id="resumeName" class="file"></p>
+    </div>
+    <div class="actions">
+      <label class="btn primary" for="file">Choose resume</label>
+      <input type="file" id="file" accept=".pdf,.docx,.txt,.md" hidden>
+      <button class="btn" id="jobdesk">Copy from Job Desk</button>
+    </div>
+  </section>
+  <p id="parseNote" class="note" hidden aria-live="polite"></p>
+  <form id="form" autocomplete="off"></form>
+  <div class="savebar"><span id="saved" class="muted" aria-live="polite"></span><button class="btn primary" id="save" type="button">Save profile</button></div>
+</main>
+<script type="module" src="options.js"></script>
+</body>
+</html>

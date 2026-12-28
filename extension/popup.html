@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Job Desk Autofill</title>
+<link rel="stylesheet" href="ui.css">
+<style>
+  body { width: 340px; }
+  header { background: var(--ink); color: #fff; padding: 12px 16px; display: flex; align-items: center; gap: 10px; }
+  header img { width: 22px; height: 22px; }
+  header h1 { font-size: 17px; font-weight: 600; }
+  main { padding: 14px 16px 16px; }
+  .row { display: flex; gap: 8px; align-items: baseline; margin: 0 0 8px; font-size: 14px; }
+  .row b { min-width: 74px; font-weight: 600; }
+  #fill { width: 100%; padding: 10px; font-size: 16px; margin: 6px 0 4px; }
+  .kbd { font-size: 12.5px; text-align: center; }
+  #result { margin-top: 12px; font-size: 14px; }
+  #result ul { margin: 6px 0 0; padding-left: 18px; max-height: 140px; overflow: auto; }
+  .tailored { background: #f1edff; border: 1px solid #d9cfff; border-radius: 8px; padding: 8px 10px; font-size: 13.5px; margin: 4px 0 10px; }
+  footer { display: flex; justify-content: space-between; padding: 0 16px 14px; font-size: 13.5px; }
+  .note { font-size: 13px; background: #fff7e6; border: 1px solid #f0dcae; border-radius: 8px; padding: 8px 10px; margin: 8px 0 0; }
+  .note button { margin-top: 6px; }
+  .job { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin: 0 0 12px; }
+  .job h2 { font-size: 16px; line-height: 1.3; }
+  .job .co { color: var(--slate); font-size: 14px; margin: 2px 0 0; }
+  .job .facts { font-size: 13px; margin: 6px 0 0; display: flex; flex-wrap: wrap; gap: 4px 10px; }
+  .warn { margin: 8px 0 0; padding: 6px 9px; background: #fdecec; border: 1px solid #f5c2c3; border-radius: 8px; font-size: 13px; }
+  .warn li { margin-left: 14px; }
+  .actions { display: grid; gap: 6px; }
+  .actions .btn { width: 100%; padding: 9px; }
+  .tracked { font-size: 13.5px; color: var(--green); margin: 0; }
+  .hint { font-size: 13px; color: var(--slate); margin: 6px 0 0; }
+  .me { font-size: 13px; color: var(--slate); margin: 12px 0 0; border-top: 1px solid var(--line); padding-top: 8px; }
+</style>
+</head>
+<body>
+<header><img src="icons/48.png" alt=""><h1>Job Desk Autofill</h1></header>
+<main>
+  <div id="job"><p class="muted">Reading this page…</p></div>
+  <div class="actions" id="actions" hidden>
+    <button class="btn" id="track">Add to my tracker</button>
+    <button class="btn" id="tailor">Tailor my resume for this job</button>
+    <p class="hint" id="tailorStatus" aria-live="polite" hidden></p>
+    <button class="btn" id="download" hidden>Download tailored resume (Word)</button>
+    <button class="btn primary" id="fill">Fill this page</button>
+    <button class="btn" id="applied">I submitted it: mark applied</button>
+  </div>
+  <p class="kbd muted" id="kbd">Alt+Shift+F fills any application</p>
+  <div id="result" aria-live="polite"></div>
+  <div id="perm"></div>
+  <div class="me" id="status"></div>
+</main>
+<footer><a href="#" id="opts">Edit profile and resume</a><a href="#" id="shortcut">Change shortcut</a></footer>
+<script type="module" src="popup.js"></script>
+</body>
+</html>

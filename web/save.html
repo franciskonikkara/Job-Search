@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Save job</title>
+  <link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&family=Bricolage+Grotesque:opsz,wght@12..96,700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+<main style="max-width:760px">
+  <section class="panel form" id="form-panel" hidden>
+    <h2>Save this job to today's list</h2>
+    <p class="sub">Check what was read from the page, fix anything wrong, then save. It goes to the top of today's list and gets tailored on the next Claude run.</p>
+    <form id="form">
+      <label for="title">Title</label><input id="title" required>
+      <label for="company">Company</label><input id="company" required>
+      <label for="location">Location</label><input id="location">
+      <label for="url">Link</label><input id="url" required>
+      <label for="description">Description</label><textarea id="description"></textarea>
+      <p style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">
+        <button class="btn primary" type="submit">Save to today's list</button><span id="msg"></span></p>
+    </form>
+  </section>
+  <section class="panel" id="none" hidden>
+    <h2>Nothing to save</h2>
+    <p class="sub">Open a job posting, then click the Save job bookmark. You can get the bookmark from Settings in the <a href="/">dashboard</a>.</p>
+  </section>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+let data = null;
+try { data = location.hash.length > 1 ? JSON.parse(decodeURIComponent(location.hash.slice(1))) : null; } catch (e) { data = null; }
+if (!data) { $("none").hidden = false; }
+else {
+  $("form-panel").hidden = false;
+  for (const k of ["title", "company", "location", "url", "description"]) $(k).value = (data[k] || "").trim();
+  $("form").addEventListener("submit", async e => {
+    e.preventDefault();
+    const msg = $("msg");
+    msg.textContent = "Saving…";
+    const body = {};
+    for (const k of ["title", "company", "location", "url", "description"]) body[k] = $(k).value;
+    try {
+      const r = await fetch("/api/capture", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      const j = await r.json();
+      if (!r.ok) throw new Error(j.detail || r.statusText);
+      msg.className = "ok";
+      msg.textContent = `Saved as #${j.rank} on today's list. `;
+      const a = document.createElement("a"); a.href = "/"; a.textContent = "Open the dashboard"; msg.append(a);
+      history.replaceState(null, "", "/save.html");
+    } catch (err) { msg.className = "bad"; msg.textContent = err.message; }
+  });
+}
+</script>
+</body>
+</html>
